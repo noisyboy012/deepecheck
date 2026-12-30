@@ -9,25 +9,40 @@ def price(incoming, outgoing, a, b):
     return (incoming * Decimal(str(a)) + outgoing * Decimal(str(b))) / 1000000
 
 
-def match(row, configured):
-    if row["id"]:
-        return configured.get(row["id"])
-
-    def agrees(m):
-        names = {
-            m["upstream"],
-            m["wrapper"] + "/" + m["upstream"],
-            m["provider"] + "/" + m["upstream"],
-        }
-        return (
-            (not row["provider"] or row["provider"] in (m["provider"], m["wrapper"]))
-            and (not row["alias"] or row["alias"] == m["alias"])
-            and (not row["upstream"] or row["upstream"] in names)
-        )
-
-    candidates = [m for m in configured.values() if agrees(m)]
-    if len(candidates) == 1 and (row["alias"] or row["upstream"]):
-        return candidates[0]
+KNOWN = frozenset(
+    (
+        "openai",
+        "anthropic",
+        "azure",
+        "azure_ai",
+        "bedrock",
+        "vertex_ai",
+        "gemini",
+        "google",
+        "deepinfra",
+        "local",
+        "ollama",
+        "ollama_chat",
+        "vllm",
+        "hosted_vllm",
+        "groq",
+        "openrouter",
+        "mistral",
+        "deepseek",
+        "cohere",
+        "xai",
+        "together_ai",
+        "huggingface",
+        "fireworks_ai",
+        "perplexity",
+        "cerebras",
+        "sambanova",
+        "voyage",
+        "replicate",
+        "cloudflare",
+        "github_copilot",
+    )
+)
 
 
 def metrics(rows):
@@ -57,6 +72,7 @@ def report(snapshot, days, now, catalog):
         k: {**{field: m[field] for field in fields}, "installed": True}
         for k, m in configured.items()
     }
+    known = KNOWN | {m["provider"] for m in configured.values()}
     groups = defaultdict(list)
     providers = defaultdict(list)
     selected = []
@@ -64,16 +80,17 @@ def report(snapshot, days, now, catalog):
         day = row["day"]
         if day not in daily:
             continue
-        model = match(row, configured)
+        model = configured.get(row["id"])
         if model:
             key = model["id"]
         else:
-            key = tuple(row[k] for k in ("id", "alias", "provider", "upstream"))
+            provider = row["provider"] if row["provider"] in known else "unknown"
+            key = (provider,)
             models[key] = {
                 "installed": False,
-                "alias": row["alias"],
-                "provider": row["provider"] or "unknown",
-                "upstream": row["upstream"],
+                "alias": "Ανώνυμο ιστορικό",
+                "provider": provider,
+                "upstream": "",
                 "mode": "",
                 "input": None,
                 "output": None,

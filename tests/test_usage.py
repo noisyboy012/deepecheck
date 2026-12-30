@@ -189,6 +189,10 @@ def test_comparison():
         )
 
     assert compare()["savings"][0]["target"] == "alternative"
+    for tag in ("json-mode", "json"):
+        caps = normalize(raw() | {"tags": ["openai", "tools", tag]}, 1, 80)["caps"]
+        assert "json" in caps and "structured" not in caps
+        assert not compare(caps=caps)["savings"]
     for changes in [
         {"unit": "seconds"},
         {"caps": ["chat"]},
@@ -198,6 +202,10 @@ def test_comparison():
     ]:
         incompatible = compare(**changes)["savings"]
         assert not incompatible
+    for field in ("incoming", "outgoing"):
+        snapshot["rows"].append(sample(**{field: None}))
+        assert not compare()["savings"]
+        snapshot["rows"].pop()
     snapshot["generated"] -= 1000
     result = compare()
     stale, savings = result["stale"], result["savings"]
@@ -262,3 +270,107 @@ def test_private_fields_not_forwarded():
     inventory = [route(deployment(1)) | {"api_key": "secret-marker"}]
     result = report({"generated": 1, "inventory": inventory, "rows": []}, 7, 1, [])
     assert "secret-marker" not in json.dumps(result)
+
+
+def exported(tmp_path, monkeypatch, rows, item):
+    from types import SimpleNamespace
+
+    from ops import export_usage as ex
+
+    monkeypatch.setattr(
+        ex.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout=json.dumps(rows))
+    )
+    path = tmp_path / "usage.json"
+    ex.export(
+        path,
+        lambda n: {
+            "current_page": n,
+            "size": 100,
+            "total_count": 1,
+            "total_pages": 1,
+            "data": [item],
+        },
+    )
+    return json.loads(path.read_text())
+
+
+def test_rejected_id(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
+    from usage import report
+
+    snapshot = exported(
+        tmp_path, monkeypatch, [sample(id="invalid@id"), sample(id="")], deployment(1)
+    )
+    result = report(snapshot, 7, datetime(2026, 12, 2, tzinfo=UTC).timestamp(), [])
+    assert [m["requests"] for m in result["models"]] == [1, 1]
+
+
+def test_host_privacy(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
+    from usage import report
+
+    item = deployment("opaque-deployment")
+    item["model_name"] = "Task-Pro (EU)"
+    rows = [
+        sample(id="opaque-deployment", alias="private-name"),
+        sample(
+            id="private-id",
+            alias="private-alias",
+            upstream="private-model",
+            provider="private-provider",
+        ),
+        sample(id="gone", provider="anthropic"),
+    ]
+    snapshot = exported(tmp_path, monkeypatch, rows, item)
+    assert "private-" not in json.dumps(
+        snapshot
+    ) and "opaque-deployment" not in json.dumps(snapshot)
+    now = datetime(2026, 12, 2, tzinfo=UTC).timestamp()
+    for data in [snapshot, snapshot | {"rows": rows}]:
+        result = report(data, 7, now, [])
+        assert "private-" not in json.dumps(result)
+        assert (
+            result["total"]["spend"] == 3.75
+            and result["providers"]["anthropic"]["requests"] == 1
+        )
+    assert snapshot["inventory"][0]["alias"] == "Task-Pro (EU)"
+    assert report(snapshot, 7, now, [])["models"][0]["requests"] == 1
+
+
+def test_provider_namespace():
+    from ops.export_usage import route
+
+    item = deployment(1)
+    item["model_info"]["litellm_provider"] = "openrouter"
+    item["litellm_params"] = {"model": "org/model"}
+    assert (
+        route(item)["provider"] == "openrouter"
+        and route(item)["upstream"] == "org/model"
+    )
+    item["litellm_params"].update(
+        model="openai/org/model",
+        custom_llm_provider="openai",
+        api_base="https://api.deepinfra.com",
+    )
+    assert (
+        route(item)["provider"] == "deepinfra"
+        and route(item)["upstream"] == "org/model"
+    )
+
+
+def test_sql_incomplete():
+    import sqlite3
+
+    from ops.export_usage import SQL
+
+    db = sqlite3.connect(":memory:")
+    expressions = SQL.split("AS failed,")[1].split("AS outgoing")[0]
+    query = (
+        "SELECT "
+        + expressions
+        + " FROM (SELECT 5 AS prompt_tokens, 3 AS completion_tokens UNION ALL SELECT ?,?)"
+    )
+    assert db.execute(query, (None, 0)).fetchone() == (None, 3)
+    assert db.execute(query, (0, None)).fetchone() == (5, None)

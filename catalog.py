@@ -93,7 +93,8 @@ def normalize(raw: dict, now: int, mix: int) -> dict:
         mode = "embedding" if "openai" in tags else None
     for tag, cap in [
         ("structured-output", "structured"),
-        ("json-mode", "structured"),
+        ("json-mode", "json"),
+        ("json", "json"),
         ("function-calling", "tools"),
         ("ocr", "ocr"),
     ]:

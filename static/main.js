@@ -333,6 +333,7 @@ function filters() {
       "reasoning",
       "tools",
       "structured",
+      "json",
       "ocr",
       "vision",
       "embeddings",
@@ -396,7 +397,8 @@ function cards(values) {
 }
 function chart(id, title, series) {
   const entries = Object.entries(series),
-    peak = Math.max(0, ...entries.map(([, m]) => m.spend)),
+    known = entries.map(([, m]) => m.spend).filter((v) => v != null),
+    peak = known.length ? Math.max(...known) : null,
     step = 600 / entries.length;
   const svg = (tag, attrs) => {
     const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -409,22 +411,33 @@ function chart(id, title, series) {
     role: "img",
     "aria-label": title,
   });
-  const legend = el("p", "Μέγιστο · " + usd(peak));
+  const legend = el("p", "Μέγιστο · " + (peak == null ? "Άγνωστο" : usd(peak)));
   const details = el(
     "details",
     el("summary", entries[0][0] + " → " + entries.at(-1)[0]),
   );
   entries.forEach(([key, m], i) => {
-    const h = Math.max(1, (150 * m.spend) / (peak || 1)),
-      bar = svg("rect", {
-        x: i * step + step * 0.1,
-        y: 155 - h,
-        width: step * 0.8,
-        height: h,
-        rx: Math.min(5, step / 4),
-        tabindex: 0,
-      });
-    const text = `${key} · ${usd(m.spend)} · ${m.requests} κλήσεις`;
+    const missing = m.spend == null,
+      h = missing ? 0 : Math.max(1, (150 * m.spend) / (peak || 1)),
+      bar = missing
+        ? svg("text", {
+            x: (i + 0.5) * step,
+            y: 145,
+            "text-anchor": "middle",
+            fill: "#914300",
+            tabindex: 0,
+          })
+        : svg("rect", {
+            x: i * step + step * 0.1,
+            y: 155 - h,
+            width: step * 0.8,
+            height: h,
+            rx: Math.min(5, step / 4),
+            tabindex: 0,
+          });
+    if (missing) bar.textContent = "?";
+    const text = `${key} · ${missing ? "Άγνωστο" : usd(m.spend)} · ${m.requests} κλήσεις`;
+    bar.setAttribute("aria-label", text);
     bar.onfocus =
       bar.onpointerenter =
       bar.onclick =
@@ -432,7 +445,16 @@ function chart(id, title, series) {
     plot.append(bar);
     details.append(el("p", text));
   });
-  return el("article", el("h3", title), legend, plot, details);
+  return el(
+    "article",
+    el("h3", title),
+    legend,
+    plot,
+    ...(known.length < entries.length
+      ? [el("small", "? Άγνωστο ποσό · εκτός μέγιστου")]
+      : []),
+    details,
+  );
 }
 function overview() {
   const m = usage.total,

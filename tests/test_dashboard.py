@@ -43,10 +43,20 @@ def test_dashboard(request, tmp_path, monkeypatch):
                 page.select_option("#provider", "deepinfra")
                 expect(page.locator("#mine")).to_contain_text("shared")
             if tab == "Εξερεύνηση":
+                expect(page.locator("#caps input[value=json]")).to_have_count(1)
+                expect(page.locator("#caps input[value=structured]")).to_have_count(1)
                 page.select_option("#category", "Γλώσσα")
                 page.select_option("#publisher", "DeepInfra")
                 page.select_option("#installed", "yes")
                 expect(page.locator("tbody tr")).to_have_count(1)
                 expect(page.locator("tbody")).to_contain_text("beta")
             assert page.evaluate("document.documentElement.scrollWidth<=375")
+        page.get_by_role("button", name="Επισκόπηση", exact=True).click()
+        chart = page.evaluate(
+            "() => chart('probe','USD',{a:{spend:null,requests:1},b:{spend:0,requests:1}}).outerHTML"
+        )
+        assert "Άγνωστο" in chart and "0 USD" in chart and chart.count("<rect") == 1
+        assert "Μέγιστο · Άγνωστο" in page.evaluate(
+            "() => chart('probe','USD',{a:{spend:null,requests:1}}).textContent"
+        )
         browser.close()
