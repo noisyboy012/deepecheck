@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, Field
 
-from catalog import TASKS, config, rank, recommend
+from catalog import TASKS, config, picks, rank, recommend
 from monitor import LABELS, Monitor, dump, webhook
 
 
@@ -178,7 +178,7 @@ def create(m=None, password=None, token=None):
     @api.get("/api/state")
     def state():
         s = m.state(clock())
-        s.update(csrf=csrf, labels=LABELS, tasks=TASKS)
+        s.update(csrf=csrf, labels=LABELS, tasks=TASKS, picks=picks(s["models"]))
         for row in s["models"]:
             if row["mode"]:
                 row["yaml"] = config(row)

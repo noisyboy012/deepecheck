@@ -183,6 +183,33 @@ function render() {
   $("tbody").replaceChildren(...rows.map(row));
   updateCompare();
 }
+function showPicks(s) {
+  const root = $("#picks");
+  root.hidden = s.stale || !s.picks?.length;
+  if (root.hidden) return;
+  const models = new Map(s.models.map(r => [r.id, r]));
+  $("#pick-note").textContent = `DeepInfra · USD · Μικτό κόστος κειμένου: ${s.mix}% είσοδος / ${100-s.mix}% έξοδος`;
+  function group(g) {
+    const block = el("div", el("h3", g.title, el("small", `USD / ${g.unit}`)));
+    if (!g.ids.length) block.append(el("small", "Δεν υπάρχει διαθέσιμη τιμή"));
+    for (const id of g.ids) {
+      const r = models.get(id);
+      const open = button(id, () => {
+        const actions = el("nav", copy("ID", id));
+        if (r.yaml) actions.append(copy("OpenAI", "openai/"+id), copy("YAML", r.yaml));
+        show(g.title, describe(r), actions);
+      });
+      const value = g.title === "Decision" ? r.input : r.cost;
+      const line = el("div", open, el("span", money(value)));
+      line.className = "pick-row";
+      block.append(line);
+    }
+    return block;
+  }
+  $("#leaders").replaceChildren(...s.picks.slice(0,3).map(group));
+  $("#more-picks").replaceChildren(...s.picks.slice(3).map(group));
+  $("#more-picks").parentElement.hidden = s.picks.length <= 3;
+}
 async function load() {
   const current = ++stateVersion;
   let s;
@@ -194,6 +221,7 @@ async function load() {
   }
   if (current !== stateVersion) return;
   state = s;
+  showPicks(s);
   filters();
   refreshUsage();
   for (const [id, options] of [

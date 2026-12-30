@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal as D
 
 import yaml
@@ -145,6 +146,61 @@ def normalize(raw: dict, now: int, mix: int) -> dict:
             )
         },
     }
+
+
+FRONTIER = re.compile(
+    r"anthropic/claude-(?:opus|sonnet)-[45](?:-\d+)*|google/gemini-[\d.]+-pro|"
+    r"deepseek-ai/DeepSeek-V4(?:\.\d+)?-Pro(?:-\d+)?|Qwen/Qwen[\d.]+-Max|"
+    r"moonshotai/Kimi-K3(?:\.\d+)?(?:-Pro)?|zai-org/GLM-5(?:\.\d+)?|"
+    r"XiaomiMiMo/MiMo-V[\d.]+-Pro|MiniMaxAI/MiniMax-M3|ByteDance/Seed-[\d.]+-pro|"
+    r"nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B",
+    re.IGNORECASE,
+)
+
+
+def picks(rows):
+    primary = [
+        ("Flash", "1M tokens"),
+        ("Frontier", "1M tokens"),
+        ("Decision", "1M εισόδου"),
+    ]
+    groups = {k: [] for k in primary}
+    names = {
+        "embeddings": "Embeddings",
+        "reranker": "Reranking",
+        "text-to-speech": "Σύνθεση φωνής",
+        "automatic-speech-recognition": "Αναγνώριση ομιλίας",
+        "text-to-music": "Μουσική",
+        "text-to-image": "Εικόνα",
+        "text-to-video": "Βίντεο",
+        "zero-shot-image-classification": "Ταξινόμηση εικόνας",
+    }
+    for r in rows:
+        if not r["active"]:
+            continue
+        kind, name, cost = r["type"], r["id"], r["cost"]
+        key = (names.get(kind, kind), r["unit"])
+        if kind == "decision" and r["unit"] in ("1M tokens", "1M εισόδου"):
+            key, cost = primary[2], r["input"]
+        elif kind == "text-generation" and r["unit"] == "1M tokens":
+            if re.search(
+                r"(?<![a-z0-9])flash(?![a-z0-9])", name.split("/")[-1], re.IGNORECASE
+            ):
+                key = primary[0]
+            elif FRONTIER.fullmatch(name):
+                key = primary[1]
+            else:
+                key = (r["category"], r["unit"])
+        if cost is not None:
+            groups.setdefault(key, []).append((cost, name))
+    return [
+        {
+            "title": k[0],
+            "unit": k[1],
+            "ids": [n for _, n in sorted(groups[k])[: 3 if k in primary[:2] else 2]],
+        }
+        for k in primary + sorted(set(groups) - set(primary))
+    ]
 
 
 def rank(rows, active=False, task="", minimum=0, kind=""):

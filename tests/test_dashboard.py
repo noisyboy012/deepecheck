@@ -150,6 +150,21 @@ def test_route_details(dashboard):
     assert page.evaluate("document.documentElement.scrollWidth<=375")
 
 
+def test_start_picks(dashboard):
+    page = dashboard
+    picks = page.locator("#picks")
+    expect(picks).to_be_visible()
+    for title in ["Flash", "Frontier", "Decision"]:
+        expect(picks).to_contain_text(title)
+    picks.locator("details").first.evaluate("e => e.open=true")
+    link = picks.locator(".pick-row button").first
+    name = link.inner_text()
+    link.click()
+    expect(page.locator("dialog")).to_contain_text(name)
+    page.keyboard.press("Escape")
+    assert page.evaluate("document.documentElement.scrollWidth<=375")
+
+
 def test_spend(dashboard):
     page = dashboard
     page.click('[data-page="overview"]')
