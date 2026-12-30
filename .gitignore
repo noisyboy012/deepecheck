@@ -9,3 +9,4 @@ __pycache__/
 .ruff_cache/
 reports/
 usage.json
+approved-models.json

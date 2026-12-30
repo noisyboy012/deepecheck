@@ -3,9 +3,11 @@
 import json
 import os
 import re
+import stat
 import subprocess
 import tempfile
 import time
+from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -14,7 +16,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 def label(value):
     if (
         isinstance(value, str)
-        and re.fullmatch(r"[\w.+-][\w.:+ ()/\[\]-]{0,199}", value)
+        and re.fullmatch(r"[\w.+*-][\w.:+ ()/\[\]*-]{0,199}", value)
         and not re.search(r"//|\bsk-|\bsecret\b|\bbearer\b", value, re.IGNORECASE)
     ):
         return value
@@ -187,8 +189,8 @@ def match(row, configured):
         return candidates[0]
 
 
-def aggregates(configured):
-    known = KNOWN | {m["provider"] for m in configured.values()}
+def aggregates(configured, visible):
+    known = KNOWN | {m["provider"] for m in visible.values()}
 
     result = subprocess.run(
         [
@@ -216,7 +218,7 @@ def aggregates(configured):
         provider = (group["provider"] or "").lower()
         row = {
             "id": model["ref"] if model else "",
-            "provider": model["provider"]
+            "provider": visible[model["ref"]]["provider"]
             if model
             else provider
             if provider in known
@@ -264,20 +266,93 @@ def fetch(n):
         return json.load(response)
 
 
+FIELDS = ("alias", "provider", "upstream", "mode")
+
+
+def approvals(path=Path("/opt/deepecheck/approved-models.json")):
+    try:
+        flags = (
+            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | os.O_NONBLOCK
+            if os.name == "posix"
+            else os.O_RDONLY
+        )
+        with os.fdopen(os.open(path, flags), "r", encoding="utf8") as stream:
+            meta = os.fstat(stream.fileno())
+            if (
+                meta.st_uid != 0
+                or not stat.S_ISREG(meta.st_mode)
+                or stat.S_IMODE(meta.st_mode) not in (0o600, 0o400)
+            ):
+                return set()
+            entries = json.load(stream)
+        if not isinstance(entries, list) or not all(
+            isinstance(entry, list)
+            and len(entry) == 4
+            and all(isinstance(v, str) for v in entry)
+            for entry in entries
+        ):
+            return set()
+        return {tuple(entry) for entry in entries}
+    except (OSError, ValueError, RecursionError):
+        return set()
+
+
+def public_approvals():
+    # Fetch the entire public list, never send inventory or authorization.
+    try:
+        with build_opener(ProxyHandler({}), NoRedirect()).open(
+            "https://api.deepinfra.com/models/list", timeout=10
+        ) as response:
+            catalog = json.load(response)
+        result = set()
+        for row in catalog:
+            name = row["model_name"]
+            if not isinstance(name, str) or "*" in name:
+                continue
+            result.add((name, "deepinfra", name, ""))
+            tags = row.get("tags") or []
+            if isinstance(tags, list) and "openai" in tags:
+                if row.get("type") == "text-generation" and "completion" not in tags:
+                    result.add((name, "deepinfra", name, "chat"))
+                elif row.get("type") == "embeddings":
+                    result.add((name, "deepinfra", name, "embedding"))
+        return result
+    except (HTTPException, OSError, ValueError, KeyError, TypeError, RecursionError):
+        return set()
+
+
+def display(m, index, approved):
+    labels = tuple(m[k] for k in FIELDS)
+    if not m["alias"] or labels not in approved:
+        labels = (f"Μοντέλο {index}", "unknown", "", "")
+    return {
+        "id": m["ref"],
+        "input": m["input"],
+        "output": m["output"],
+        **dict(zip(FIELDS, labels, strict=True)),
+    }
+
+
 def export(path, fetch_page=fetch):
     configured = {
         m["id"]: {**m, "ref": f"route-{i}"} for i, m in enumerate(inventory(fetch_page))
     }
+    approved = approvals()
+    if any(
+        m["provider"] == "deepinfra"
+        and m["alias"]
+        and m["alias"] == m["upstream"]
+        and tuple(m[k] for k in FIELDS) not in approved
+        for m in configured.values()
+    ):
+        approved.update(public_approvals())
+    visible = {
+        m["ref"]: display(m, i, approved) for i, m in enumerate(configured.values(), 1)
+    }
     snapshot = {
         "generated": int(time.time()),
-        "inventory": [
-            {
-                **{k: v for k, v in m.items() if k not in ("id", "ref", "wrapper")},
-                "id": m["ref"],
-            }
-            for m in configured.values()
-        ],
-        "rows": list(aggregates(configured)),
+        "inventory": list(visible.values()),
+        "rows": list(aggregates(configured, visible)),
     }
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w") as file:
         tmp = Path(file.name)

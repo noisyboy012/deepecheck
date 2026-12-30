@@ -309,8 +309,15 @@ def test_rejected_id(tmp_path, monkeypatch):
 def test_host_privacy(tmp_path, monkeypatch):
     from datetime import UTC, datetime
 
+    from ops import export_usage as ex
     from usage import report
 
+    monkeypatch.setattr(
+        ex,
+        "approvals",
+        lambda: {("Task-Pro (EU)", "deepinfra", "org/chat", "chat")},
+        raising=False,
+    )
     item = deployment("opaque-deployment")
     item["model_name"] = "Task-Pro (EU)"
     rows = [
@@ -374,3 +381,98 @@ def test_sql_incomplete():
     )
     assert db.execute(query, (None, 0)).fetchone() == (None, 3)
     assert db.execute(query, (0, None)).fetchone() == (5, None)
+
+
+def test_private_inventory(tmp_path, monkeypatch):
+    item = deployment(1)
+    item["model_name"] = "private-alias"
+    item["litellm_params"] = {"model": "private-provider/private-model"}
+    item["model_info"].update(mode="private-mode", input_cost_per_token=0)
+    rows = [sample(id="1"), sample(id="gone", provider="private-provider")]
+    data = exported(tmp_path, monkeypatch, rows, item)
+    assert "private-" not in json.dumps(data)
+    model = data["inventory"][0]
+    assert model["alias"] == "Μοντέλο 1" and model["provider"] == "unknown"
+    assert model["mode"] == model["upstream"] == "" and model["input"] == 0
+    assert (
+        data["rows"][0]["id"] == model["id"]
+        and sum(row["spend"] for row in data["rows"]) == 2.5
+    )
+
+
+def test_approved_wildcard(tmp_path, monkeypatch):
+    from ops import export_usage as ex
+
+    item = deployment(1)
+    item["model_name"] = "github_copilot/*"
+    item["litellm_params"] = {"model": item["model_name"]}
+    monkeypatch.setattr(
+        ex,
+        "approvals",
+        lambda: {("github_copilot/*", "github_copilot", "*", "chat")},
+        raising=False,
+    )
+    model = exported(tmp_path, monkeypatch, [sample()], item)["inventory"][0]
+    assert model["alias"] == "github_copilot/*" and model["upstream"] == "*"
+    item["model_info"]["mode"] = "other"
+    assert (
+        exported(tmp_path, monkeypatch, [], item)["inventory"][0]["provider"]
+        == "unknown"
+    )
+
+
+def test_approval_file(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from ops import export_usage as ex
+
+    path = tmp_path / "approved-models.json"
+    assert not ex.approvals(path)
+    metadata = SimpleNamespace(st_uid=0, st_mode=0o100600, st_size=0)
+    monkeypatch.setattr(ex.os, "fstat", lambda fd: metadata)
+    entry = ["demo", "local", "demo-chat", "chat"]
+    path.write_text(json.dumps([entry]))
+    assert ex.approvals(path) == {tuple(entry)}
+    metadata.st_mode = 0o100644
+    assert not ex.approvals(path)
+    metadata.st_mode = 0o100600
+    metadata.st_uid = 1000
+    assert not ex.approvals(path)
+    metadata.st_uid = 0
+    path.write_text(json.dumps([entry, ["broken"]]))
+    assert not ex.approvals(path)
+
+
+def test_public_inventory(tmp_path, monkeypatch):
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    from ops import export_usage as ex
+
+    item = deployment(1)
+    item["model_name"] = "org/chat"
+
+    def public(url, timeout):
+        assert url == "https://api.deepinfra.com/models/list"
+        return BytesIO(
+            b'[{"model_name":"org/chat","type":"text-generation","tags":["openai"]}]'
+        )
+
+    monkeypatch.setattr(ex, "build_opener", lambda *args: SimpleNamespace(open=public))
+
+    def model():
+        return exported(tmp_path, monkeypatch, [], item)["inventory"][0]
+
+    assert model()["alias"] == "org/chat"
+    item["model_info"]["mode"] = "private-mode"
+    assert model()["provider"] == "unknown"
+    item["model_info"]["mode"] = "chat"
+    item["model_name"] = "private-alias"
+    assert model()["provider"] == "unknown"
+    item["model_name"] = "org/chat"
+
+    def offline(*args, **kwargs):
+        raise OSError
+
+    monkeypatch.setattr(ex, "build_opener", lambda *args: SimpleNamespace(open=offline))
+    assert model()["provider"] == "unknown"
