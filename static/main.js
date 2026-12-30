@@ -3,6 +3,17 @@ const $ = (q) => document.querySelector(q),
   panel = $("#details"),
   selected = new Set();
 let state, timer;
+const theme = $("#theme");
+try {
+  theme.value = localStorage.getItem("deepecheck.theme") || "auto";
+} catch {}
+document.documentElement.dataset.theme = theme.value;
+theme.onchange = () => {
+  document.documentElement.dataset.theme = theme.value;
+  try {
+    localStorage.setItem("deepecheck.theme", theme.value);
+  } catch {}
+};
 function el(tag, ...items) {
   const e = document.createElement(tag);
   e.append(...items);
@@ -105,7 +116,7 @@ function row(r) {
   if (+r.discount)
     cost.append(el("del", money(r.base)), el("small", "έως " + date(r.end)));
   const status = el("em", statusText(r));
-  if (!r.active) status.className = "warn";
+  if (!r.active || r.deprecated || r.replacement) status.className = "warn";
   const actions = el("td", copy("ID", r.id));
   if (r.mode)
     actions.append(copy("OpenAI", "openai/" + r.id), copy("YAML", r.yaml));
@@ -134,11 +145,27 @@ function row(r) {
     actions,
   );
 }
+$("#clearSelection").onclick = () => {
+  selected.clear();
+  render();
+  $("#compare").focus();
+};
+$("#more").onclick = () => {
+  const panel = $("#advanced");
+  panel.hidden = !panel.hidden;
+  $("#more").setAttribute("aria-expanded", !panel.hidden);
+};
 function updateCompare() {
+  $("#clearSelection").hidden = !selected.size;
   $("#compare").textContent = `Σύγκριση (${selected.size})`;
 }
 function render() {
   if (!state) return;
+  const count = [
+    ...document.querySelectorAll("#advanced input,#advanced select"),
+  ].filter((n) => (n.type === "checkbox" ? n.checked : n.value !== "")).length;
+  $("#more").textContent = "Περισσότερα φίλτρα" + (count ? ` (${count})` : "");
+  $("#reset").disabled = !count && !$("#query").value && !$("#category").value;
   const q = $("#query").value.toLowerCase(),
     kind = $("#kind").value,
     task = $("#task").value;
@@ -306,8 +333,6 @@ $("#refresh").onclick = async (e) => {
     b.disabled = false;
   }
 };
-for (const id of ["#query", "#kind", "#task", "#minimum"])
-  $(id).oninput = render;
 // dashboard
 setInterval(() => {
   if (!dialog.open && !document.hidden) load();
@@ -353,7 +378,7 @@ function installation(r) {
   return usage?.stale !== false
     ? "LiteLLM: άγνωστο"
     : installed(r)
-      ? "✓ LiteLLM"
+      ? "Σε LiteLLM"
       : "Εκτός LiteLLM";
 }
 function matches(r) {
@@ -369,7 +394,7 @@ function matches(r) {
     )
   );
 }
-$("#facets").oninput = $("#caps").oninput = render;
+$("#facets").oninput = $("#advanced").oninput = render;
 $("#reset").onclick = () => {
   for (const node of document.querySelectorAll(
     "#explore nav input,#explore nav select",
@@ -386,7 +411,15 @@ for (const b of document.querySelectorAll("#tabs button"))
     }
     $("#period").hidden = b.dataset.page === "explore";
   };
-const usd = (v) => (v == null ? "—" : money(v) + " USD");
+const usd = (v) =>
+  v == null
+    ? "—"
+    : Number(v).toLocaleString(
+        "el-GR",
+        Math.abs(v) < 0.01
+          ? { maximumSignificantDigits: 4 }
+          : { maximumFractionDigits: 4 },
+      ) + " USD";
 function cards(values) {
   return el(
     "aside",
@@ -395,11 +428,41 @@ function cards(values) {
     ),
   );
 }
+function barScale(label, value, max) {
+  const bar = el("progress");
+  bar.max = max || 1;
+  bar.value = +value;
+  bar.setAttribute("aria-label", label);
+  return bar;
+}
+function providers() {
+  const rows = Object.entries(usage.providers).sort(
+    ([, a], [, b]) => (b.spend ?? -1) - (a.spend ?? -1),
+  );
+  return el(
+    "ol",
+    ...rows.map(([name, m]) =>
+      el(
+        "li",
+        el("strong", name),
+        el("span", money(m.requests) + " κλήσεις"),
+        el("span", usd(m.spend)),
+        m.spend == null ? "" : barScale(name, m.spend, +rows[0][1].spend),
+      ),
+    ),
+  );
+}
 function chart(id, title, series) {
+  if (!Object.keys(series).length)
+    return el("article", el("h3", title), "Χωρίς δεδομένα");
+  const width = id === "daily" && window.innerWidth > 800 ? 640 : 300;
+  const height = id === "daily" ? 164 : 108;
+  const left = 68,
+    bottom = height + 12;
   const entries = Object.entries(series),
     known = entries.map(([, m]) => m.spend).filter((v) => v != null),
     peak = known.length ? Math.max(...known) : null,
-    step = 600 / entries.length;
+    step = (width - left) / entries.length;
   const svg = (tag, attrs) => {
     const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
     for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
@@ -407,7 +470,7 @@ function chart(id, title, series) {
   };
   const plot = svg("svg", {
     id,
-    viewBox: "0 0 600 160",
+    viewBox: `0 0 ${width} ${bottom + 28}`,
     role: "img",
     "aria-label": title,
   });
@@ -416,23 +479,50 @@ function chart(id, title, series) {
     "details",
     el("summary", entries[0][0] + " → " + entries.at(-1)[0]),
   );
+  function tick(x, y, label, anchor = "end") {
+    const text = svg("text", { x, y, "text-anchor": anchor });
+    text.textContent = label;
+    plot.append(text);
+  }
+  if (peak != null)
+    for (const fraction of peak ? [0, 0.5, 1] : [0]) {
+      const y = bottom - height * fraction;
+      plot.append(svg("line", { x1: left, x2: width, y1: y, y2: y }));
+      tick(
+        left - 8,
+        y + 4,
+        (peak * fraction).toLocaleString("el-GR", {
+          maximumSignificantDigits: 3,
+          notation: "compact",
+        }),
+      );
+    }
   entries.forEach(([key, m], i) => {
+    if (i % Math.ceil(entries.length / (width > 300 ? 7 : 4)) === 0) {
+      const label = key.split("-").slice(1).reverse().join("/");
+      tick(
+        Math.min(width - 20, Math.max(left + 16, left + (i + 0.5) * step)),
+        bottom + 20,
+        label || key,
+        "middle",
+      );
+    }
     const missing = m.spend == null,
-      h = missing ? 0 : Math.max(1, (150 * m.spend) / (peak || 1)),
+      h = missing ? 0 : Math.max(1, (height * m.spend) / (peak || 1)),
       bar = missing
         ? svg("text", {
-            x: (i + 0.5) * step,
-            y: 145,
+            x: left + (i + 0.5) * step,
+            y: bottom - 4,
             "text-anchor": "middle",
-            fill: "#914300",
+            class: "unknown",
             tabindex: 0,
           })
         : svg("rect", {
-            x: i * step + step * 0.1,
-            y: 155 - h,
-            width: step * 0.8,
+            x: left + (i + 0.5) * step - Math.min(20, step * 0.4),
+            y: bottom - h,
+            width: Math.min(40, step * 0.8),
             height: h,
-            rx: Math.min(5, step / 4),
+            rx: Math.min(2, step / 4),
             tabindex: 0,
           });
     if (missing) bar.textContent = "?";
@@ -474,14 +564,7 @@ function overview() {
     }),
     charts,
     el("h2", "Ανά πάροχο"),
-    cards(
-      Object.fromEntries(
-        Object.entries(usage.providers).map(([k, v]) => [
-          k,
-          usd(v.spend) + " · " + money(v.requests) + " κλήσεις",
-        ]),
-      ),
-    ),
+    providers(),
     el(
       "p",
       "Εντός περιόδου UTC, μαζί με σήμερα. Μόνο διαθέσιμες καταγραφές inference. Η δαπάνη δεν είναι λογαριασμός ή κόστος συνδρομής. — Άγνωστο.",
@@ -494,35 +577,79 @@ function routes() {
       (!$("#provider").value || m.provider === $("#provider").value) &&
       (!$("#scope").value || m.installed === ($("#scope").value === "yes")),
   );
-  const pair = (m, a, b) => money(m[a]) + " / " + money(m[b]);
+  const expanded = new Set(
+    [...document.querySelectorAll("#routes details[open]")].map(
+      (d) => d.dataset.key,
+    ),
+  );
+  const metric = (label, value) => el("span", el("small", label), value);
   $("#routes").replaceChildren(
     el("h2", rows.length + " διαδρομές"),
-    ...rows.map((m) =>
-      el(
-        "article",
+    ...rows.map((m) => {
+      const d = el(
+        "details",
         el(
-          "small",
-          m.provider +
-            " · " +
-            (m.installed ? "Ρυθμισμένο" : "Μόνο ιστορικό") +
-            " · " +
-            (m.mode || "—"),
+          "summary",
+          el(
+            "span",
+            el("strong", m.alias || "—"),
+            el(
+              "small",
+              m.provider +
+                " · " +
+                (m.installed ? "Ρυθμισμένο" : "Μόνο ιστορικό"),
+            ),
+          ),
+          metric("Δαπάνη", usd(m.spend)),
+          metric("Κλήσεις", money(m.requests)),
+          metric("Είσοδος · USD / 1M", money(m.input)),
+          metric("Έξοδος · USD / 1M", money(m.output)),
         ),
-        el("h3", m.alias || "—"),
-        el("p", m.upstream || "—"),
-        cards({
-          Δαπάνη: usd(m.spend),
-          "Εκτίμηση 30 ημ.": usd(m.projection),
-          "Κλήσεις / αποτυχίες": pair(m, "requests", "failed"),
-          "Tokens εισ. / εξ.": pair(m, "incoming", "outgoing"),
-          "Μέση διάρκεια (ms)": money(m.latency),
-          "USD / 1M εισ. / εξ.": pair(m, "input", "output"),
-          "Κατάλογος DeepInfra": pair(m, "list_input", "list_output"),
-          "Δ ρύθμισης − καταλόγου": pair(m, "delta_input", "delta_output"),
-        }),
-        el("small", "Τελευταία χρήση UTC · " + (m.last || "—")),
-      ),
-    ),
+        el(
+          "div",
+          el("strong", m.upstream || "—"),
+          " · " + (m.mode || "—"),
+          cards({
+            "Εκτίμηση 30 ημ.": usd(m.projection),
+            Αποτυχίες: money(m.failed),
+            "Μέση διάρκεια (ms)": money(m.latency),
+            "Τελευταία χρήση UTC": m.last || "—",
+          }),
+          el(
+            "table",
+            ...[
+              ["Μέτρηση", "Είσοδος", "Έξοδος"],
+              ["Tokens", money(m.incoming), money(m.outgoing)],
+              [
+                "DeepInfra · USD / 1M",
+                money(m.list_input),
+                money(m.list_output),
+              ],
+              [
+                "Ρύθμιση − κατάλογος",
+                money(m.delta_input),
+                money(m.delta_output),
+              ],
+            ].map(([name, a, b], i) =>
+              el(
+                "tr",
+                el("th", name),
+                el(i ? "td" : "th", a),
+                el(i ? "td" : "th", b),
+              ),
+            ),
+          ),
+        ),
+      );
+      d.dataset.key = JSON.stringify([
+        m.provider,
+        m.alias,
+        m.upstream,
+        m.installed,
+      ]);
+      d.open = expanded.has(d.dataset.key);
+      return d;
+    }),
   );
 }
 function saving() {
@@ -532,7 +659,7 @@ function saving() {
     result = el("div"),
     items = usage.savings,
     previous = $("#saving select")?.value,
-    prior = $("#saving select:last-of-type")?.value;
+    prior = $("#saving label:last-child select")?.value;
   root.replaceChildren(
     el("h1", "Σύγκριση DeepInfra"),
     el(
@@ -557,13 +684,40 @@ function saving() {
         (i) => i.index === +src.value && i.target === dst.value,
       ),
       m = usage.models[i.index];
+    const valid = [i.base, i.cost, i.difference].every(
+      (v) => v != null && Number.isFinite(+v),
+    );
+    const percent = valid && i.base > 0 ? 100 * (i.difference / i.base) : null;
+    const change = el(
+      "h2",
+      usd(i.difference),
+      Number.isFinite(percent)
+        ? el(
+            "span",
+            " · " +
+              percent.toLocaleString("el-GR", { maximumSignificantDigits: 3 }) +
+              "%",
+          )
+        : "",
+    );
+    if (valid && +i.difference)
+      change.className = i.difference > 0 ? "gain" : "warn";
+    const amount = (name, value) =>
+      el(
+        "div",
+        el("span", name),
+        el("strong", usd(value)),
+        valid ? barScale(name, value, Math.max(i.base, i.cost)) : "",
+      );
     result.replaceChildren(
-      el("p", `${money(m.incoming)} εισ. / ${money(m.outgoing)} εξ.`),
-      cards({
-        Τρέχον: usd(i.base),
-        Εναλλακτικό: usd(i.cost),
-        "Διαφορά (+ όφελος)": usd(i.difference),
-      }),
+      el("small", "Διαφορά · θετική τιμή σημαίνει όφελος"),
+      change,
+      amount("Τρέχον", i.base),
+      amount("Εναλλακτικό", i.cost),
+      el(
+        "p",
+        `Tokens · ${money(m.incoming)} είσοδος / ${money(m.outgoing)} έξοδος`,
+      ),
     );
   };
   src.onchange = () => {
@@ -577,13 +731,23 @@ function saving() {
     dst.onchange();
   };
   src.onchange();
-  root.append(el("nav", "Από", src, "Σε", dst), result);
+  root.append(
+    el("nav", el("label", "Από", src), el("label", "Σε", dst)),
+    result,
+  );
 }
 async function refreshUsage() {
   const current = ++version;
   const data = await api("usage?days=" + $("#days").value).catch(() => null);
   if (current !== version) return;
+  if (!data && usage?.total) {
+    $("#fresh").textContent =
+      "Αποτυχία ενημέρωσης · προηγούμενα δεδομένα " + date(usage.generated);
+    $("#days").value = usage.days;
+    return;
+  }
   usage = data;
+  if (usage) usage.days = $("#days").value;
   const missing = "Χωρίς δεδομένα χρήσης · Ο κατάλογος παραμένει διαθέσιμος.";
   $("#fresh").textContent = data?.generated
     ? (data.stale ? "Παλιό στιγμιότυπο · " : "Ενημέρωση · ") +

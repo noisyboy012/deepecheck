@@ -8,8 +8,13 @@
   <script src="/static/main.js" defer></script>
   <header>
     <nav>
-      <strong>◈ DeepECheck</strong><button id="log">Ιστορικό</button
+      <strong>DeepECheck</strong><button id="log">Ιστορικό</button
       ><button id="settings">Ρυθμίσεις</button>
+      <select id="theme" aria-label="Εμφάνιση">
+        <option value="auto">Σύστημα</option>
+        <option value="light">Φωτεινό</option>
+        <option value="dark">Σκούρο</option>
+      </select>
     </nav>
   </header>
   <main>
@@ -31,6 +36,7 @@
     </nav>
     <div id="overview" hidden></div>
     <div id="mine" hidden>
+      <h1>Τα μοντέλα μου</h1>
       <nav>
         <label
           >Πάροχος
@@ -50,64 +56,81 @@
     <div id="explore">
       <section>
         <div>
-          <small>DEEPINFRA / ΠΑΡΑΚΟΛΟΥΘΗΣΗ</small>
-          <h1>Κατάλογος μοντέλων</h1>
+          <small>DeepInfra</small>
+          <h1>Κατάλογος <span>μοντέλων</span></h1>
           <span id="schedule">Σύνδεση…</span>
         </div>
-        <button class="primary" id="refresh">↻ Έλεγχος τώρα</button>
+        <button class="primary" id="refresh">Έλεγχος τώρα</button>
       </section>
       <aside id="stats"></aside>
       <p id="alerts"></p>
       <article>
         <nav id="facets">
-          <label>Κατηγορία<select id="category"></select></label>
-          <label>Πάροχος / εκδότης<select id="publisher"></select></label>
-          <label>Οικογένεια<select id="family"></select></label>
           <label
-            >LiteLLM<select id="installed">
-              <option value="">Όλα</option>
-              <option value="yes">Ρυθμισμένα</option>
-              <option value="no">Εκτός</option>
-            </select></label
-          >
-          <label
-            >Μέγιστο USD / μονάδα<input
-              type="number"
-              min="0"
-              step="any"
-              id="ceiling"
+            >Αναζήτηση<input
+              type="search"
+              id="query"
+              placeholder="Όνομα μοντέλου"
           /></label>
-          <button id="reset">Καθαρισμός</button>
+          <label>Κατηγορία<select id="category"></select></label>
+          <button id="more" aria-controls="advanced" aria-expanded="false">
+            Περισσότερα φίλτρα</button
+          ><button id="reset">Καθαρισμός</button>
         </nav>
-        <nav id="caps" aria-label="Απαιτούμενες δυνατότητες"></nav>
-        <nav>
-          <input
-            type="search"
-            placeholder="Αναζήτηση μοντέλου…"
-            aria-label="Αναζήτηση"
-            id="query"
-          /><select id="kind" aria-label="Τύπος">
-            <option value="">Όλοι οι τύποι</option></select
-          ><select id="task" aria-label="Δυνατότητα">
-            <option value="">Δυνατότητες</option></select
-          ><input
-            id="minimum"
-            aria-label="Ελάχιστα tokens"
-            placeholder="Ελάχ. tokens"
-            type="number"
-            min="0"
-          /><button id="pick">Πρόταση</button>
+        <div id="advanced" hidden>
+          <nav>
+            <label>Πάροχος / εκδότης<select id="publisher"></select></label>
+            <label>Οικογένεια<select id="family"></select></label>
+            <label
+              >LiteLLM<select id="installed">
+                <option value="">Όλα</option>
+                <option value="yes">Ρυθμισμένα</option>
+                <option value="no">Εκτός</option>
+              </select></label
+            >
+            <label
+              >Μέγιστο USD / μονάδα<input
+                type="number"
+                min="0"
+                step="any"
+                id="ceiling"
+            /></label>
+            <label
+              >Τύπος<select id="kind">
+                <option value="">Όλοι οι τύποι</option>
+              </select></label
+            >
+            <label
+              >Δυνατότητα<select id="task">
+                <option value="">Όλες</option>
+              </select></label
+            >
+            <label
+              >Ελάχιστα tokens<input id="minimum" type="number" min="0"
+            /></label>
+          </nav>
+          <small>Απαιτούμενες δυνατότητες</small>
+          <nav id="caps" aria-label="Απαιτούμενες δυνατότητες"></nav>
+        </div>
+        <nav class="results">
+          <span id="count" role="status"></span
+          ><button id="pick">Πρόταση</button
+          ><button id="clearSelection" hidden>Άρση επιλογής</button
+          ><button id="compare">Σύγκριση</button>
         </nav>
-        <nav>
-          <span id="count"></span><button id="compare">Σύγκριση</button>
-        </nav>
-        <div class="scroll">
+        <small class="hint">Κύλιση δεξιά για όλες τις στήλες →</small>
+        <div
+          class="scroll"
+          tabindex="0"
+          role="region"
+          aria-label="Τιμές μοντέλων"
+        >
           <table>
             <thead>
               <tr>
                 <th>Μοντέλο</th>
-                <th>Είσοδος</th>
-                <th>Έξοδος</th>
+                <th>Είσοδος<small>USD / 1M</small></th>
+                <th>Έξοδος<small>USD / 1M</small></th>
                 <th>Μικτό / μονάδα ↑</th>
                 <th>Κατάσταση</th>
                 <th>Αντιγραφή</th>
