@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="el">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>DeepECheck · Κατάλογος</title
+  ><link rel="stylesheet" href="/static/style.css" />
+  <script src="/static/main.js" defer></script>
+  <header>
+    <nav>
+      <strong>◈ DeepECheck</strong><button id="log">Ιστορικό</button
+      ><button id="settings">Ρυθμίσεις</button>
+    </nav>
+  </header>
+  <main>
+    <section>
+      <div>
+        <small>DEEPINFRA / ΠΑΡΑΚΟΛΟΥΘΗΣΗ</small>
+        <h1>Κατάλογος μοντέλων</h1>
+        <span id="schedule">Σύνδεση…</span>
+      </div>
+      <button class="primary" id="refresh">↻ Έλεγχος τώρα</button>
+    </section>
+    <aside id="stats"></aside>
+    <p id="alerts"></p>
+    <article>
+      <nav>
+        <input
+          type="search"
+          placeholder="Αναζήτηση μοντέλου…"
+          aria-label="Αναζήτηση"
+          id="query"
+        /><select id="kind" aria-label="Τύπος">
+          <option value="">Όλοι οι τύποι</option></select
+        ><select id="task" aria-label="Δυνατότητα">
+          <option value="">Δυνατότητες</option></select
+        ><input
+          id="minimum"
+          aria-label="Ελάχιστα tokens"
+          placeholder="Ελάχ. tokens"
+          type="number"
+          min="0"
+        /><button id="pick">Πρόταση</button>
+      </nav>
+      <nav><span id="count"></span><button id="compare">Σύγκριση</button></nav>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Μοντέλο</th>
+              <th>Είσοδος</th>
+              <th>Έξοδος</th>
+              <th>Μικτό / μονάδα ↑</th>
+              <th>Κατάσταση</th>
+              <th>Αντιγραφή</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </article>
+    <p>
+      USD ανά 1M tokens χωρίς cache ή ανά αναγραφόμενη μονάδα. Πατήστε στο όνομα
+      για όρια, ειδικές τιμές και ιστορικό. Η απουσία από τον κατάλογο δεν
+      αποδεικνύει διακοπή λειτουργίας.
+    </p>
+  </main>
+  <dialog>
+    <form method="dialog"><button>Κλείσιμο ×</button></form>
+    <div id="details"></div>
+  </dialog>
+  <output role="status"></output>
+</html>

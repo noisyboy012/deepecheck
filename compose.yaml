@@ -1,0 +1,25 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    ports: ["127.0.0.1:18761:8000"]
+    volumes: ["catalog:/data"]
+    environment:
+      WEB_PASSWORD: ${WEB_PASSWORD:?required}
+      MCP_TOKEN: ${MCP_TOKEN:?required}
+      HERMES_URL: ${HERMES_URL:-}
+      HERMES_SECRET: ${HERMES_SECRET:-}
+    mem_limit: 512m
+    cpus: 1.0
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  catalog:

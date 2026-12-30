@@ -1,0 +1,6 @@
+*
+!requirements.txt
+!static/
+!app.py
+!catalog.py
+!monitor.py
