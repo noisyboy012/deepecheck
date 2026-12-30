@@ -3,7 +3,7 @@ services:
     build: .
     restart: unless-stopped
     ports: ["127.0.0.1:18761:8000"]
-    volumes: ["catalog:/data"]
+    volumes: ["catalog:/data", "./reports:/reports:ro"]
     environment:
       WEB_PASSWORD: ${WEB_PASSWORD:?required}
       MCP_TOKEN: ${MCP_TOKEN:?required}

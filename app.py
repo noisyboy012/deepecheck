@@ -184,6 +184,25 @@ def create(m=None, password=None, token=None):
                 row["yaml"] = config(row)
         return Response(dump(s), media_type="application/json")
 
+    @api.get("/api/usage")
+    def usage(days: int = 30):
+        from usage import report
+
+        if days not in (7, 30, 90):
+            raise HTTPException(422, "7, 30 ή 90")
+        now = clock()
+        s = m.state(now)
+        try:
+            with open(
+                os.getenv("USAGE_PATH", "/reports/usage.json"), encoding="utf8"
+            ) as stream:
+                result = report(
+                    json.load(stream), days, now, [] if s["stale"] else s["models"]
+                )
+            return Response(dump(result), media_type="application/json")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return {"stale": True, "generated": None, "models": [], "savings": []}
+
     @api.get("/api/history")
     def history(model: str = "", offset: int = 0):
         return m.history(model, 100, max(offset, 0))

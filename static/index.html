@@ -13,57 +13,116 @@
     </nav>
   </header>
   <main>
-    <section>
-      <div>
-        <small>DEEPINFRA / ΠΑΡΑΚΟΛΟΥΘΗΣΗ</small>
-        <h1>Κατάλογος μοντέλων</h1>
-        <span id="schedule">Σύνδεση…</span>
-      </div>
-      <button class="primary" id="refresh">↻ Έλεγχος τώρα</button>
-    </section>
-    <aside id="stats"></aside>
-    <p id="alerts"></p>
-    <article>
+    <nav id="tabs" aria-label="Προβολή">
+      <button data-page="overview">Επισκόπηση</button
+      ><button data-page="mine">Τα μοντέλα μου</button
+      ><button data-page="explore" aria-pressed="true">Εξερεύνηση</button
+      ><button data-page="saving">Εξοικονόμηση</button>
+    </nav>
+    <nav id="period" hidden>
+      <label
+        >Ημέρες UTC
+        <select id="days">
+          <option>7</option>
+          <option selected>30</option>
+          <option>90</option>
+        </select></label
+      ><span id="fresh"></span>
+    </nav>
+    <div id="overview" hidden></div>
+    <div id="mine" hidden>
       <nav>
-        <input
-          type="search"
-          placeholder="Αναζήτηση μοντέλου…"
-          aria-label="Αναζήτηση"
-          id="query"
-        /><select id="kind" aria-label="Τύπος">
-          <option value="">Όλοι οι τύποι</option></select
-        ><select id="task" aria-label="Δυνατότητα">
-          <option value="">Δυνατότητες</option></select
-        ><input
-          id="minimum"
-          aria-label="Ελάχιστα tokens"
-          placeholder="Ελάχ. tokens"
-          type="number"
-          min="0"
-        /><button id="pick">Πρόταση</button>
+        <label
+          >Πάροχος
+          <select id="provider"></select></label
+        ><label
+          >Κατάσταση
+          <select id="scope">
+            <option value="">Όλες</option>
+            <option value="yes">Ρυθμισμένα</option>
+            <option value="no">Ιστορικά</option>
+          </select></label
+        >
       </nav>
-      <nav><span id="count"></span><button id="compare">Σύγκριση</button></nav>
-      <div class="scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>Μοντέλο</th>
-              <th>Είσοδος</th>
-              <th>Έξοδος</th>
-              <th>Μικτό / μονάδα ↑</th>
-              <th>Κατάσταση</th>
-              <th>Αντιγραφή</th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </div>
-    </article>
-    <p>
-      USD ανά 1M tokens χωρίς cache ή ανά αναγραφόμενη μονάδα. Πατήστε στο όνομα
-      για όρια, ειδικές τιμές και ιστορικό. Η απουσία από τον κατάλογο δεν
-      αποδεικνύει διακοπή λειτουργίας.
-    </p>
+      <div id="routes"></div>
+    </div>
+    <div id="saving" hidden></div>
+    <div id="explore">
+      <section>
+        <div>
+          <small>DEEPINFRA / ΠΑΡΑΚΟΛΟΥΘΗΣΗ</small>
+          <h1>Κατάλογος μοντέλων</h1>
+          <span id="schedule">Σύνδεση…</span>
+        </div>
+        <button class="primary" id="refresh">↻ Έλεγχος τώρα</button>
+      </section>
+      <aside id="stats"></aside>
+      <p id="alerts"></p>
+      <article>
+        <nav id="facets">
+          <label>Κατηγορία<select id="category"></select></label>
+          <label>Πάροχος / εκδότης<select id="publisher"></select></label>
+          <label>Οικογένεια<select id="family"></select></label>
+          <label
+            >LiteLLM<select id="installed">
+              <option value="">Όλα</option>
+              <option value="yes">Ρυθμισμένα</option>
+              <option value="no">Εκτός</option>
+            </select></label
+          >
+          <label
+            >Μέγιστο USD / μονάδα<input
+              type="number"
+              min="0"
+              step="any"
+              id="ceiling"
+          /></label>
+          <button id="reset">Καθαρισμός</button>
+        </nav>
+        <nav id="caps" aria-label="Απαιτούμενες δυνατότητες"></nav>
+        <nav>
+          <input
+            type="search"
+            placeholder="Αναζήτηση μοντέλου…"
+            aria-label="Αναζήτηση"
+            id="query"
+          /><select id="kind" aria-label="Τύπος">
+            <option value="">Όλοι οι τύποι</option></select
+          ><select id="task" aria-label="Δυνατότητα">
+            <option value="">Δυνατότητες</option></select
+          ><input
+            id="minimum"
+            aria-label="Ελάχιστα tokens"
+            placeholder="Ελάχ. tokens"
+            type="number"
+            min="0"
+          /><button id="pick">Πρόταση</button>
+        </nav>
+        <nav>
+          <span id="count"></span><button id="compare">Σύγκριση</button>
+        </nav>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Μοντέλο</th>
+                <th>Είσοδος</th>
+                <th>Έξοδος</th>
+                <th>Μικτό / μονάδα ↑</th>
+                <th>Κατάσταση</th>
+                <th>Αντιγραφή</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </article>
+      <p>
+        USD ανά 1M tokens χωρίς cache ή ανά αναγραφόμενη μονάδα. Πατήστε στο
+        όνομα για όρια, ειδικές τιμές και ιστορικό. Η απουσία από τον κατάλογο
+        δεν αποδεικνύει διακοπή λειτουργίας.
+      </p>
+    </div>
   </main>
   <dialog>
     <form method="dialog"><button>Κλείσιμο ×</button></form>

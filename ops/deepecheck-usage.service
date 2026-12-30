@@ -1,0 +1,13 @@
+[Unit]
+Description=DeepECheck aggregate usage export
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/deepecheck/ops/export_usage.py
+TimeoutStartSec=120
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/deepecheck/reports

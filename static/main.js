@@ -115,7 +115,17 @@ function row(r) {
       "td",
       box,
       name,
-      el("small", r.type + " · " + (r.tokens ?? "—") + " tokens"),
+      el(
+        "small",
+        r.category +
+          " · " +
+          installation(r) +
+          " · " +
+          r.type +
+          " · " +
+          (r.tokens ?? "—") +
+          " tokens",
+      ),
     ),
     el("td", money(r.input)),
     el("td", money(r.output)),
@@ -134,6 +144,7 @@ function render() {
     task = $("#task").value;
   const rows = state.models.filter(
     (r) =>
+      matches(r) &&
       r.id.toLowerCase().includes(q) &&
       (!kind || kind === r.type) &&
       (!task || r.caps.includes(task)) &&
@@ -146,6 +157,8 @@ function render() {
 async function load() {
   const s = await api("state");
   state = s;
+  filters();
+  refreshUsage();
   for (const [id, options] of [
     ["#kind", new Set(s.models.map((r) => r.type))],
     ["#task", s.tasks],
@@ -295,7 +308,281 @@ $("#refresh").onclick = async (e) => {
 };
 for (const id of ["#query", "#kind", "#task", "#minimum"])
   $(id).oninput = render;
-load();
+// dashboard
 setInterval(() => {
   if (!dialog.open && !document.hidden) load();
 }, 30000);
+let usage,
+  version = 0;
+const facets = ["category", "publisher", "family"];
+function choices(node, options) {
+  const old = node.value;
+  node.replaceChildren(...options.map(([key, text]) => new Option(text, key)));
+  if ([...node.options].some((o) => o.value === old)) node.value = old;
+}
+function filters() {
+  for (const id of facets)
+    choices($("#" + id), [
+      ["", "Όλα"],
+      ...[...new Set(state.models.map((r) => r[id]))].sort().map((x) => [x, x]),
+    ]);
+  if (!$("#caps").children.length)
+    for (const cap of [
+      "chat",
+      "coding",
+      "reasoning",
+      "tools",
+      "structured",
+      "ocr",
+      "vision",
+      "embeddings",
+    ]) {
+      const box = el("input");
+      box.type = "checkbox";
+      box.value = cap;
+      $("#caps").append(el("label", box, cap));
+    }
+}
+function installed(r) {
+  return usage?.models.some(
+    (m) => m.installed && m.provider === "deepinfra" && m.upstream === r.id,
+  );
+}
+function installation(r) {
+  return usage?.stale !== false
+    ? "LiteLLM: άγνωστο"
+    : installed(r)
+      ? "✓ LiteLLM"
+      : "Εκτός LiteLLM";
+}
+function matches(r) {
+  const scope = $("#installed").value,
+    max = $("#ceiling").value;
+  return (
+    facets.every((id) => !$("#" + id).value || $("#" + id).value === r[id]) &&
+    (!scope ||
+      (!usage?.stale && usage && installed(r) === (scope === "yes"))) &&
+    (!max || (r.cost != null && +r.cost <= +max)) &&
+    [...document.querySelectorAll("#caps :checked")].every((c) =>
+      r.caps.includes(c.value),
+    )
+  );
+}
+$("#facets").oninput = $("#caps").oninput = render;
+$("#reset").onclick = () => {
+  for (const node of document.querySelectorAll(
+    "#explore nav input,#explore nav select",
+  ))
+    if (node.type === "checkbox") node.checked = false;
+    else node.value = "";
+  render();
+};
+for (const b of document.querySelectorAll("#tabs button"))
+  b.onclick = () => {
+    for (const item of document.querySelectorAll("#tabs button")) {
+      item.setAttribute("aria-pressed", item === b);
+      $("#" + item.dataset.page).hidden = item !== b;
+    }
+    $("#period").hidden = b.dataset.page === "explore";
+  };
+const usd = (v) => (v == null ? "—" : money(v) + " USD");
+function cards(values) {
+  return el(
+    "aside",
+    ...Object.entries(values).map(([name, value]) =>
+      el("div", el("small", name), value),
+    ),
+  );
+}
+function chart(id, title, series) {
+  const entries = Object.entries(series),
+    peak = Math.max(0, ...entries.map(([, m]) => m.spend)),
+    step = 600 / entries.length;
+  const svg = (tag, attrs) => {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    return node;
+  };
+  const plot = svg("svg", {
+    id,
+    viewBox: "0 0 600 160",
+    role: "img",
+    "aria-label": title,
+  });
+  const legend = el("p", "Μέγιστο · " + usd(peak));
+  const details = el(
+    "details",
+    el("summary", entries[0][0] + " → " + entries.at(-1)[0]),
+  );
+  entries.forEach(([key, m], i) => {
+    const h = Math.max(1, (150 * m.spend) / (peak || 1)),
+      bar = svg("rect", {
+        x: i * step + step * 0.1,
+        y: 155 - h,
+        width: step * 0.8,
+        height: h,
+        rx: Math.min(5, step / 4),
+        tabindex: 0,
+      });
+    const text = `${key} · ${usd(m.spend)} · ${m.requests} κλήσεις`;
+    bar.onfocus =
+      bar.onpointerenter =
+      bar.onclick =
+        () => (legend.textContent = text);
+    plot.append(bar);
+    details.append(el("p", text));
+  });
+  return el("article", el("h3", title), legend, plot, details);
+}
+function overview() {
+  const m = usage.total,
+    charts = el(
+      "div",
+      chart("daily", "Ημερήσια δαπάνη", usage.daily),
+      chart("monthly", "Ανά μήνα", usage.monthly),
+    );
+  charts.className = "charts";
+  $("#overview").replaceChildren(
+    el("h1", "Χρήση LiteLLM"),
+    cards({
+      "Καταγεγραμμένη δαπάνη": usd(m.spend),
+      Κλήσεις: money(m.requests),
+      Αποτυχίες: money(m.failed),
+      "Είσοδος / έξοδος": money(m.incoming) + " / " + money(m.outgoing),
+    }),
+    charts,
+    el("h2", "Ανά πάροχο"),
+    cards(
+      Object.fromEntries(
+        Object.entries(usage.providers).map(([k, v]) => [
+          k,
+          usd(v.spend) + " · " + money(v.requests) + " κλήσεις",
+        ]),
+      ),
+    ),
+    el(
+      "p",
+      "Εντός περιόδου UTC, μαζί με σήμερα. Μόνο διαθέσιμες καταγραφές inference. Η δαπάνη δεν είναι λογαριασμός ή κόστος συνδρομής. — Άγνωστο.",
+    ),
+  );
+}
+function routes() {
+  const rows = usage.models.filter(
+    (m) =>
+      (!$("#provider").value || m.provider === $("#provider").value) &&
+      (!$("#scope").value || m.installed === ($("#scope").value === "yes")),
+  );
+  const pair = (m, a, b) => money(m[a]) + " / " + money(m[b]);
+  $("#routes").replaceChildren(
+    el("h2", rows.length + " διαδρομές"),
+    ...rows.map((m) =>
+      el(
+        "article",
+        el(
+          "small",
+          m.provider +
+            " · " +
+            (m.installed ? "Ρυθμισμένο" : "Μόνο ιστορικό") +
+            " · " +
+            (m.mode || "—"),
+        ),
+        el("h3", m.alias || "—"),
+        el("p", m.upstream || "—"),
+        cards({
+          Δαπάνη: usd(m.spend),
+          "Εκτίμηση 30 ημ.": usd(m.projection),
+          "Κλήσεις / αποτυχίες": pair(m, "requests", "failed"),
+          "Tokens εισ. / εξ.": pair(m, "incoming", "outgoing"),
+          "Μέση διάρκεια (ms)": money(m.latency),
+          "USD / 1M εισ. / εξ.": pair(m, "input", "output"),
+          "Κατάλογος DeepInfra": pair(m, "list_input", "list_output"),
+          "Δ ρύθμισης − καταλόγου": pair(m, "delta_input", "delta_output"),
+        }),
+        el("small", "Τελευταία χρήση UTC · " + (m.last || "—")),
+      ),
+    ),
+  );
+}
+function saving() {
+  const root = $("#saving"),
+    src = el("select"),
+    dst = el("select"),
+    result = el("div"),
+    items = usage.savings,
+    previous = $("#saving select")?.value,
+    prior = $("#saving select:last-of-type")?.value;
+  root.replaceChildren(
+    el("h1", "Σύγκριση DeepInfra"),
+    el(
+      "p",
+      "Τρέχουσες τιμές chat στον ίδιο όγκο tokens. Συμβατές δηλωμένες δυνατότητες και όριο. Δεν εγγυάται ίδια ποιότητα ή χαμηλότερο λογαριασμό.",
+    ),
+  );
+  if (!items.length)
+    return root.append(
+      el("article", "Δεν υπάρχουν πρόσφατα, συγκρίσιμα δεδομένα."),
+    );
+  choices(
+    src,
+    [...new Set(items.map((i) => i.index))].map((i) => [
+      i,
+      usage.models[i].alias + " · " + usage.models[i].upstream,
+    ]),
+  );
+  if (items.some((i) => String(i.index) === previous)) src.value = previous;
+  dst.onchange = () => {
+    const i = items.find(
+        (i) => i.index === +src.value && i.target === dst.value,
+      ),
+      m = usage.models[i.index];
+    result.replaceChildren(
+      el("p", `${money(m.incoming)} εισ. / ${money(m.outgoing)} εξ.`),
+      cards({
+        Τρέχον: usd(i.base),
+        Εναλλακτικό: usd(i.cost),
+        "Διαφορά (+ όφελος)": usd(i.difference),
+      }),
+    );
+  };
+  src.onchange = () => {
+    choices(
+      dst,
+      items
+        .filter((i) => i.index === +src.value)
+        .map((i) => [i.target, i.target]),
+    );
+    if ([...dst.options].some((o) => o.value === prior)) dst.value = prior;
+    dst.onchange();
+  };
+  src.onchange();
+  root.append(el("nav", "Από", src, "Σε", dst), result);
+}
+async function refreshUsage() {
+  const current = ++version;
+  const data = await api("usage?days=" + $("#days").value).catch(() => null);
+  if (current !== version) return;
+  usage = data;
+  const missing = "Χωρίς δεδομένα χρήσης · Ο κατάλογος παραμένει διαθέσιμος.";
+  $("#fresh").textContent = data?.generated
+    ? (data.stale ? "Παλιό στιγμιότυπο · " : "Ενημέρωση · ") +
+      date(data.generated)
+    : missing;
+  if (!data?.total) {
+    for (const id of ["overview", "routes", "saving"])
+      $("#" + id).replaceChildren(el("p", missing));
+  } else {
+    choices($("#provider"), [
+      ["", "Όλοι"],
+      ...[...new Set(data.models.map((m) => m.provider))].map((p) => [p, p]),
+    ]);
+    overview();
+    routes();
+    saving();
+  }
+  render();
+}
+$("#scope").onchange = $("#provider").onchange = () => {
+  if (usage?.total) routes();
+};
+$("#days").onchange = refreshUsage;
+load();

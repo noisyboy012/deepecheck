@@ -31,3 +31,26 @@ DB_PATH=catalog.db python -m uvicorn app:app --host 127.0.0.1 --port 18761 --wor
 Αυτόματη λήψη ανά 5′, σύνοψη ανά 60′ αρχικά. Πρώτη λήψη σιωπηλή. Απουσία → επανέλεγχος 60s, όχι απόδειξη διακοπής inference. Απώλεια >10% απορρίπτεται μέχρι έλεγχο. Retry 30–300s, ειδοποίηση στην τρίτη αποτυχία. Ιστορικό 365 ημερών, εκκρεμείς παραδόσεις διατηρούνται. Σύγκριση αρχικής/τελικής τιμής με το ίδιο mix και έκπτωση κατά τη στιγμή κάθε λήψης. Οι τιμές μονάδας δεν είναι απαραίτητα συνολικό κόστος εικόνας ή βίντεο. Ελέγξτε ειδικές χρεώσεις.
 
 Προτάσεις με τεκμηριωμένες ετικέτες, όχι από το όνομα. Chat: text-generation με openai χωρίς completion ή ρητό chat. Vision: vision/input-image/ocr, όχι απλώς multimodal. Coding απαιτεί coding. Εναλλακτική υψηλότερου MMLU μόνο για chat όταν υπάρχει κοινή βαθμολογία. Το YAML αφορά επιβεβαιωμένο chat ή embedding και παραπέμπει στο περιβάλλον του LiteLLM. Ελέγξτε πριν την εισαγωγή.
+
+## Χρήση LiteLLM (προαιρετική, ιδιωτική)
+
+Ο δημόσιος κατάλογος και τα επτά εργαλεία MCP λειτουργούν ανεξάρτητα. Μόνο ο συλλέκτης στον Linux host (Python 3.12, stdlib, Docker Compose, πρόσβαση root) διαβάζει το υπάρχον `LITELLM_MASTER_KEY` από `/opt/litellm/.env` για GET στο τοπικό `/v2/model/info` σε σελίδες των 100. Δεν ακολουθεί redirects. Η βάση επιστρέφει μόνο ημερήσια σύνολα μέσω psql στο db, σε συναλλαγή READ ONLY με όριο 30s. Κρατήστε τα aliases και ονόματα μοντέλων απαλλαγμένα από προσωπικά στοιχεία ή μυστικά. Προστατέψτε τα αρχεία κώδικα και τους γονικούς καταλόγους από εγγραφή τρίτων.
+
+Εγκατάσταση με δικαιώματα root από `/opt/deepecheck` πριν την εκκίνηση Compose:
+
+```bash
+install -d -o root -g 10001 -m 0750 /opt/deepecheck/reports
+install -m 0644 ops/deepecheck-usage.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+python3 /opt/deepecheck/ops/export_usage.py
+systemctl enable --now deepecheck-usage.timer
+```
+
+Ανά 5 λεπτά αντικαθίσταται ατομικά το `reports/usage.json` (root:10001, 0640), όχι σε αποτυχία. Το container βλέπει τον κατάλογο μόνο για ανάγνωση, χωρίς Docker socket ή κλειδί LiteLLM. Έλεγχος με `systemctl status deepecheck-usage.service` και χρόνο τροποποίησης, όχι εκτύπωση περιεχομένου. Διακοπή με `systemctl disable --now deepecheck-usage.timer`.
+
+`GET /api/usage?days=30` μόνο με Basic admin. 7/30/90 ημερολογιακές ημέρες UTC μαζί με σήμερα, αλλιώς 422. JSON:
+
+- `generated` Unix seconds, `stale` μετά από 15 λεπτά ή μελλοντικό ρολόι. Χωρίς αναγνώσιμο στιγμιότυπο: `generated:null`, `stale:true`, κενά `models`, `savings`, χωρίς σύνολα. Η Εξερεύνηση λειτουργεί ανεξάρτητα.
+- `total`, `daily` (YYYY-MM-DD), `monthly` (YYYY-MM εντός περιόδου), `providers`: `requests`, `failed`, `incoming`, `outgoing`, `spend` USD, `latency` μέσος ms διαθέσιμων μετρήσεων, `last` UTC. Η βάση αποθηκεύει startTime σε UTC χωρίς ζώνη. Μετράμε εγγραφές inference, μαζί με αποτυχίες και πιθανές επαναλήψεις, όχι μοναδικές συνομιλίες. Η λίστα CALLS και τα ασύγχρονα ισοδύναμα αποκλείουν MCP/admin. Η διατήρηση στη βάση, νέοι τύποι και η ημιτελής σημερινή ημέρα περιορίζουν την κάλυψη. Κενή ημέρα σημαίνει μηδέν παρατηρήσεις.
+- `models`: επιπλέον alias, provider, upstream, mode, installed, input/output USD ανά εκατομμύριο από LiteLLM, list_* και delta_* (ρύθμιση μείον DeepInfra όπου γνωστά), projection = spend × 30 / ημέρες. ID πρώτα, χωρίς ID μόνο μοναδική συνεπής αντιστοίχιση. Αλλιώς χωριστό ιστορικό με τον καταγεγραμμένο πάροχο. Το hostname DeepInfra αναγνωρίζεται πίσω από OpenAI. Ο εκδότης στην Εξερεύνηση προκύπτει από το namespace και η οικογένεια από το όνομα.
+- `savings`: index στο models, target, base, cost, difference (βάση − εναλλακτικό, USD, δεκαδικά ως συμβολοσειρές). Μόνο πρόσφατα δεδομένα, ενεργά chat DeepInfra ίδιας κατηγορίας με γνωστά όρια, τουλάχιστον ίδιες δηλωμένες δυνατότητες και context, απλές τιμές token χωρίς ειδικές χρεώσεις. Υπολογισμός με τον παρατηρημένο όγκο και τρέχοντα τιμοκατάλογο, όχι cache, συνδρομές ή πραγματικό τιμολόγιο. Άγνωστο `null` ≠ 0. Καμία εγγύηση ποιότητας ή εξοικονόμησης και καμία αλλαγή διαδρομής.

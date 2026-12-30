@@ -22,6 +22,25 @@ def number(v):
     return x
 
 
+def category(kind, caps):
+    if kind == "text-generation":
+        return "Όραση" if "vision" in caps else "Γλώσσα"
+    for term, name in [
+        ("embedding", "Embeddings/RAG"),
+        ("rerank", "Embeddings/RAG"),
+        ("classification", "Ταξινόμηση"),
+        ("video", "Βίντεο"),
+        ("audio", "Ήχος"),
+        ("speech", "Ήχος"),
+        ("image-to-text", "Όραση"),
+        ("ocr", "Όραση"),
+        ("image", "Εικόνα"),
+    ]:
+        if term in kind:
+            return name
+    return "Άλλα"
+
+
 def normalize(raw: dict, now: int, mix: int) -> dict:
     name, kind = raw["model_name"], raw["type"]
     if not all(isinstance(s, str) and s.strip() for s in (name, kind)):
@@ -72,6 +91,14 @@ def normalize(raw: dict, now: int, mix: int) -> dict:
     elif kind == "embeddings":
         caps = ["embeddings"]
         mode = "embedding" if "openai" in tags else None
+    for tag, cap in [
+        ("structured-output", "structured"),
+        ("json-mode", "structured"),
+        ("function-calling", "tools"),
+        ("ocr", "ocr"),
+    ]:
+        if tag in tags:
+            caps.append(cap)
     tokens = raw.get("max_tokens")
     replacement = raw.get("replaced_by")
     if (
@@ -88,6 +115,9 @@ def normalize(raw: dict, now: int, mix: int) -> dict:
     return {
         "id": name,
         "type": kind,
+        "category": category(kind, caps),
+        "family": name.split("/")[-1].split("-")[0],
+        "publisher": name.split("/")[0] if "/" in name else "DeepInfra",
         "unit": unit,
         "mode": mode,
         "caps": sorted(set(caps)),
