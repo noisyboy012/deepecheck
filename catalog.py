@@ -33,7 +33,7 @@ def normalize(raw: dict, now: int, mix: int) -> dict:
         raise TypeError("pricing")
     scheme = p.get("type")
     discount = number(p.get("discount")) or D(0)
-    end = p.get("discount_ends_at")
+    end = number(p.get("discount_ends_at"))
     if discount > 1:
         raise ValueError("discount")
     if end is not None and now >= end:

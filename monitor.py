@@ -35,6 +35,33 @@ def fetch():
     return json.loads(response.content, parse_float=Decimal)
 
 
+def message(event):
+    title = f"DeepECheck · {LABELS[event['kind']]}"
+    if event["kind"] != "summary":
+        rep = event.get("replacement")
+        suffix = f" · Αντικατάσταση: {rep}" if rep else ""
+        return (
+            f"{title} · {event['model']} · {dump(event['before'])} → {dump(event['after'])}{suffix}"
+        )[:3000]
+    text = f"{title} · {dump(event['before'])}"
+    changes = sorted(event["after"], key=lambda item: "category" not in item)
+    details = f" · Πλήρη στοιχεία: Ιστορικό #{event['id']}"
+    omitted = 0
+    reserve = len(f"\nΠαραλείφθηκαν: {len(changes)}{details}")
+    for item in changes:
+        if "category" in item:
+            line = f"Φθηνότερο {dump(item['category'])}: {dump(item['before'])} → {dump(item['after'])} (Δ {item['delta']} USD)"
+        else:
+            line = f"{item['direction']} {dump(item['model'])}: {dump(item['before'])} → {dump(item['after'])}"
+        if len(text) + 1 + len(line) + reserve <= 3000:
+            text += "\n" + line
+        else:
+            omitted += 1
+    if omitted:
+        text += f"\nΠαραλείφθηκαν: {omitted}{details}"
+    return text
+
+
 def signed(event, now, secret):
     key = (
         base64.b64decode(secret[6:], validate=True)
@@ -43,8 +70,7 @@ def signed(event, now, secret):
     )
     if not key.strip(b"\0"):
         raise ValueError("empty signing key")
-    msg = f"DeepECheck · {LABELS[event['kind']]} · {event['model']} · {dump(event['before'])} → {dump(event['after'])}"
-    body = dump({"message": msg[:3000], "event": event}).encode()
+    body = dump({"message": message(event), "event": event}).encode()
     uid = event["id"]
     digest = hmac.digest(key, f"{uid}.{now}.".encode() + body, "sha256")
     return body, {
@@ -88,10 +114,12 @@ def direction(prev, row):
     return "αλλαγή χρέωσης"
 
 
-def summary(old, current):
+def summary(old, current, absent_at_start=()):
     changes = []
     for name, r in current.items():
         prev = old.get(name)
+        if prev is None and name in absent_at_start:
+            continue
         if prev is None or rates(prev) != rates(r):
             changes.append(
                 {
@@ -182,6 +210,7 @@ class Monitor:
                 "SELECT count(*) FROM events WHERE due IS NOT NULL"
             ).fetchone()[0]
         s.pop("baseline")
+        s.pop("last_known", None)
         if now is not None:
             s["current"]["time"] = now
         s.update(
@@ -241,6 +270,24 @@ class Monitor:
         old = index(s["current"], mix)
         current = index(snap, mix)
         missing = s["missing"]
+        if s["baseline"]:
+            s["baseline"].setdefault("absent", list(missing))
+        # Older databases may still have the missing record in their price baseline.
+        if "last_known" not in s:
+            baseline = s["baseline"]
+            s["last_known"] = (
+                {
+                    r["model_name"]: {"row": r, "time": baseline["time"]}
+                    for r in baseline["rows"]
+                    if r["model_name"] in missing
+                }
+                if baseline
+                else {}
+            )
+        known = s["last_known"]
+        for row in s["current"]["rows"]:
+            if row["model_name"] not in current:
+                known[row["model_name"]] = {"row": row, "time": s["current"]["time"]}
         for name in sorted(old.keys() - current.keys()):
             missing[name] = now + 60
             self.emit(
@@ -258,9 +305,13 @@ class Monitor:
                     current[name]["replacement"],
                 )
                 del missing[name]
+                previous = known.pop(name, None)
+                if previous:
+                    old[name] = normalize(previous["row"], previous["time"], mix)
             elif due is not None and now >= due:
                 missing[name] = None
-                self.emit(db, now, "absent", name, "pending", "absent")
+                rep = known.get(name, {}).get("row", {}).get("replaced_by")
+                self.emit(db, now, "absent", name, "pending", "absent", rep)
         if old:
             for name, r in current.items():
                 p = old.get(name)
@@ -275,7 +326,9 @@ class Monitor:
                     self.emit(db, now, "price", name, rates(p), rates(r), rep)
         if not s["baseline"] or now >= s["price"]:
             if s["baseline"]:
-                changes = summary(index(s["baseline"], mix), current)
+                changes = summary(
+                    index(s["baseline"], mix), current, s["baseline"]["absent"]
+                )
                 if changes:
                     self.emit(
                         db,
@@ -285,7 +338,10 @@ class Monitor:
                         {"time": s["baseline"]["time"], "mix": mix},
                         changes,
                     )
-            s.update(baseline=snap, price=now + s["minutes"] * 60)
+            s.update(
+                baseline={**snap, "absent": list(missing)},
+                price=now + s["minutes"] * 60,
+            )
         if now >= s["availability"]:
             s["availability"] = now + 300
         s.update(current=snap, last=snap["time"], review=None, failures=0, retry=0)
@@ -343,7 +399,11 @@ class Monitor:
                     self.poll(db, s, now)
             if self.send:
                 for uid, data, tries in db.execute(
-                    "SELECT id,data,tries FROM events WHERE due<=? ORDER BY due LIMIT 4",
+                    """SELECT e.id,e.data,e.tries FROM events e
+                    WHERE e.due<=? AND NOT EXISTS (
+                        SELECT 1 FROM events prior WHERE prior.model=e.model
+                        AND prior.rowid<e.rowid AND prior.due IS NOT NULL
+                    ) ORDER BY e.due,e.rowid LIMIT 4""",
                     (now,),
                 ).fetchall():
                     try:

@@ -120,3 +120,114 @@ def test_signature():
         ).decode()
     )
     assert headers["webhook-id"] == "abc" and "α" in json.loads(body)["message"]
+
+
+def test_fractional_restart(tmp_path):
+    from decimal import Decimal
+
+    from monitor import Monitor
+
+    rows = [raw(discount=0.5, discount_ends_at=Decimal("300.5"))]
+    Monitor(tmp_path / "db", lambda: rows).tick(0)
+    m = Monitor(tmp_path / "db", lambda: rows)
+    assert m.state(300)["models"][0]["discount"] == Decimal(".5")
+    m.tick(3600)
+    assert [e["kind"] for e in m.history()] == ["summary", "price"]
+
+
+def test_ordered_retry(tmp_path):
+    delivered = []
+
+    def send(event, now):
+        if event["kind"] == "missing" and now < 390:
+            raise TimeoutError
+        delivered.append((event["model"], event["kind"]))
+
+    m, rows, restart = setup(tmp_path, send)
+    removed = rows.pop()
+    m.tick(300)
+    m.tick(330)
+    rows.append(removed)
+    rows[1]["deprecated"] = True
+    restart().tick(360)
+    assert delivered == [("1", "deprecated")]
+    restart().tick(390)
+    restart().tick(391)
+    assert delivered[1:] == [("9", "missing"), ("9", "cancel")]
+
+
+def test_baseline_gap(tmp_path):
+    m, rows, restart = setup(tmp_path)
+    removed = rows.pop()
+    m.tick(3600)
+    m.tick(3660)
+    rows.extend([removed, raw("real-new")])
+    restart().tick(3900)
+    m = restart()
+    m.tick(7200)
+    digest = m.history()[0]
+    assert digest["kind"] == "summary"
+    assert [c["model"] for c in digest["after"] if c.get("direction") == "νέο"] == [
+        "real-new"
+    ]
+
+
+def test_last_known_absent(tmp_path):
+    m, rows, restart = setup(tmp_path)
+    rows[-1]["replaced_by"] = "next"
+    m.tick(300)
+    removed = rows.pop()
+    m.tick(3600)
+    m = restart()
+    m.tick(3660)
+    assert m.history("9")[0]["replacement"] == "next"
+    assert all(r["id"] != "9" for r in m.state()["models"])
+    removed["pricing"]["cents_per_input_token"] = 0
+    rows.append(removed)
+    m = restart()
+    m.tick(3900)
+    assert [e["kind"] for e in m.history("9")] == [
+        "price",
+        "return",
+        "absent",
+        "missing",
+        "deprecated",
+    ]
+    assert float(m.history("9")[0]["before"]["input"]) == 0.09
+    assert float(m.history("9")[0]["after"]["input"]) == 0
+
+
+def test_last_known_legacy(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    m, rows, restart = setup(tmp_path)
+    rows.pop()
+    m.tick(300)
+    with closing(sqlite3.connect(tmp_path / "db")) as db, db:
+        state = m.read(db)
+        state.pop("last_known", None)
+        state["baseline"].pop("absent", None)
+        m.save(db, state)
+    rows.append(raw("9", 0))
+    m = restart()
+    m.tick(360)
+    assert [e["kind"] for e in m.history("9")] == ["price", "cancel", "missing"]
+
+
+def test_digest_priority(tmp_path):
+    from monitor import signed
+
+    m, rows, _ = setup(tmp_path)
+    rows.extend(raw("ordinary-" + str(i) + "x" * 90) for i in range(100))
+    rows.append(raw("winner", 0, 0))
+    m.tick(3600)
+    event = m.history()[0]
+    body, _ = signed(event, 3600, "fixture")
+    payload = json.loads(body)
+    msg = payload["message"]
+    assert len(msg) <= 3000 and payload["event"] == event
+    assert msg.index("winner") < msg.index("ordinary-")
+    shown = sum(line.startswith(("Φθηνότερο ", "νέο ")) for line in msg.splitlines())
+    assert f"Παραλείφθηκαν: {len(event['after']) - shown}" in msg
+    assert "Ιστορικό" in msg and event["id"] in msg

@@ -97,3 +97,11 @@ def test_units():
         80,
     )
     assert s["cost"] == Decimal(".12") and s["unit"] != r["unit"] and not s["mode"]
+
+
+def test_fractional_end_from_storage():
+    from catalog import normalize
+
+    row = raw(discount=0.5, discount_ends_at="20.00001")
+    assert normalize(row, 20, 80)["discount"] == Decimal(".5")
+    assert normalize(row, 21, 80)["discount"] == 0
