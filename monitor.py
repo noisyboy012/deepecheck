@@ -402,6 +402,7 @@ class Monitor:
                     """SELECT e.id,e.data,e.tries FROM events e
                     WHERE e.due<=? AND NOT EXISTS (
                         SELECT 1 FROM events prior WHERE prior.model=e.model
+                        AND (e.model<>'' OR prior.kind=e.kind)
                         AND prior.rowid<e.rowid AND prior.due IS NOT NULL
                     ) ORDER BY e.due,e.rowid LIMIT 4""",
                     (now,),

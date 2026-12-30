@@ -135,6 +135,26 @@ def test_fractional_restart(tmp_path):
     assert [e["kind"] for e in m.history()] == ["summary", "price"]
 
 
+def test_failure_bypasses_delayed_summary(tmp_path):
+    delivered = []
+
+    def send(event, now):
+        if event["kind"] == "summary" and now < 3630:
+            raise TimeoutError
+        delivered.append((event["kind"], now))
+
+    m, rows, restart = setup(tmp_path, send)
+    rows.append(raw("new"))
+    m.tick(3600)
+    assert m.state()["pending"] == 1
+    rows.clear()
+    for now in (3601, 3602, 3603):
+        m.tick(now, force=True)
+    assert delivered == [("failure", 3603)]
+    restart().tick(3630)
+    assert delivered == [("failure", 3603), ("summary", 3630)]
+
+
 def test_ordered_retry(tmp_path):
     delivered = []
 
