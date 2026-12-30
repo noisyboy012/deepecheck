@@ -51,7 +51,9 @@ async function api(path, data) {
         }
       : {},
   );
-  if (!r.ok) throw Error(r.status);
+  if (r.status === 401 || r.status === 403)
+    clearUsage("Δεν επιτρέπεται η πρόσβαση στα δεδομένα χρήσης.");
+  if (!r.ok) throw Object.assign(Error(r.status), { status: r.status });
   return r.json();
 }
 window.onunhandledrejection = () =>
@@ -182,7 +184,15 @@ function render() {
   updateCompare();
 }
 async function load() {
-  const s = await api("state");
+  const current = ++stateVersion;
+  let s;
+  try {
+    s = await api("state");
+  } catch (error) {
+    if (current === stateVersion) refreshFailed(error);
+    throw error;
+  }
+  if (current !== stateVersion) return;
   state = s;
   filters();
   refreshUsage();
@@ -338,6 +348,7 @@ setInterval(() => {
   if (!dialog.open && !document.hidden) load();
 }, 30000);
 let usage,
+  stateVersion = 0,
   version = 0;
 const facets = ["category", "publisher", "family"];
 function choices(node, options) {
@@ -736,35 +747,53 @@ function saving() {
     result,
   );
 }
-async function refreshUsage() {
-  const current = ++version;
-  const data = await api("usage?days=" + $("#days").value).catch(() => null);
-  if (current !== version) return;
-  if (!data && usage?.total) {
+function clearUsage(message) {
+  // A pending state response must not start another usage request after denial.
+  ++stateVersion;
+  ++version;
+  usage = null;
+  $("#fresh").textContent = message;
+  choices($("#provider"), [["", "Όλοι"]]);
+  for (const id of ["overview", "routes", "saving"])
+    $("#" + id).replaceChildren(el("p", message));
+  render();
+}
+function refreshFailed(error) {
+  const transient = error instanceof TypeError || error.status >= 500 ||
+    [408, 429].includes(error.status);
+  if (transient && usage?.total) {
     $("#fresh").textContent =
       "Αποτυχία ενημέρωσης · προηγούμενα δεδομένα " + date(usage.generated);
     $("#days").value = usage.days;
+  } else {
+    clearUsage("Αποτυχία ενημέρωσης δεδομένων χρήσης.");
+  }
+}
+async function refreshUsage() {
+  const current = ++version, days = $("#days").value;
+  let data;
+  try {
+    data = await api("usage?days=" + days);
+  } catch (error) {
+    if (current === version) refreshFailed(error);
     return;
   }
-  usage = data;
-  if (usage) usage.days = $("#days").value;
+  if (current !== version) return;
   const missing = "Χωρίς δεδομένα χρήσης · Ο κατάλογος παραμένει διαθέσιμος.";
+  if (!data?.total) return clearUsage(missing);
+  usage = data;
+  usage.days = $("#days").value = days;
   $("#fresh").textContent = data?.generated
     ? (data.stale ? "Παλιό στιγμιότυπο · " : "Ενημέρωση · ") +
       date(data.generated)
     : missing;
-  if (!data?.total) {
-    for (const id of ["overview", "routes", "saving"])
-      $("#" + id).replaceChildren(el("p", missing));
-  } else {
-    choices($("#provider"), [
-      ["", "Όλοι"],
-      ...[...new Set(data.models.map((m) => m.provider))].map((p) => [p, p]),
-    ]);
-    overview();
-    routes();
-    saving();
-  }
+  choices($("#provider"), [
+    ["", "Όλοι"],
+    ...[...new Set(data.models.map((m) => m.provider))].map((p) => [p, p]),
+  ]);
+  overview();
+  routes();
+  saving();
   render();
 }
 $("#scope").onchange = $("#provider").onchange = () => {

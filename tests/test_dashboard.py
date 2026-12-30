@@ -38,6 +38,56 @@ def dashboard(request, tmp_path, monkeypatch):
         browser.close()
 
 
+@pytest.mark.parametrize("endpoint,status", [("usage", 401), ("state", 403)])
+def test_denied_refresh(dashboard, endpoint, status):
+    page = dashboard
+    expect(page.locator("tbody")).to_contain_text("Σε LiteLLM")
+    expect(page.locator("#routes")).to_contain_text("shared")
+    page.evaluate("""() => {
+        usage.savings = [{index:0,target:'alternative',base:2,cost:1,difference:1}];
+        saving();
+    }""")
+    expect(page.locator("#saving")).to_contain_text("alternative")
+    # Hold an older successful response until after the denial.
+    pending = []
+    page.route("**/api/usage?days=30", lambda r: pending.append(r))
+    with page.expect_request("**/api/usage?days=30"):
+        page.evaluate("() => { window.older = refreshUsage(); }")
+    denied = "state" if endpoint == "state" else "usage?days=7"
+    page.route(f"**/api/{denied}", lambda r: r.fulfill(status=status))
+    if endpoint == "state":
+        page.evaluate("load().catch(() => {})")
+    else:
+        page.click('[data-page="overview"]')
+        page.select_option("#days", "7")
+    expect(page.locator("#fresh")).to_contain_text("πρόσβαση", timeout=2000)
+    pending[0].continue_()
+    page.evaluate("window.older")
+    assert page.evaluate("usage == null")
+    for selector in ["#overview", "#routes", "#saving"]:
+        expect(page.locator(selector)).to_have_text(page.text_content("#fresh"))
+    expect(page.locator("#provider")).not_to_contain_text("deepinfra")
+    expect(page.locator("tbody")).to_contain_text("LiteLLM: άγνωστο")
+    expect(page.locator("tbody")).not_to_contain_text("Σε LiteLLM")
+
+
+@pytest.mark.parametrize("endpoint", ["usage", "state"])
+def test_transient_refresh(dashboard, endpoint):
+    page = dashboard
+    page.click('[data-page="overview"]')
+    page.route(f"**/api/{endpoint}*", lambda r: r.fulfill(status=503))
+    if endpoint == "usage":
+        page.select_option("#days", "7")
+    else:
+        page.evaluate("load().catch(() => {})")
+    expect(page.locator("#fresh")).to_contain_text("προηγούμενα δεδομένα", timeout=2000)
+    expect(page.locator("#days")).to_have_value("30")
+    expect(page.locator("#daily rect")).to_have_count(30)
+    expect(page.locator("#overview")).to_contain_text("1,25 USD")
+    expect(page.locator("#routes")).to_contain_text("shared")
+    expect(page.locator("tbody")).to_contain_text("Σε LiteLLM")
+
+
 def test_dashboard(dashboard):
     page = dashboard
     for tab in ["Επισκόπηση", "Τα μοντέλα μου", "Εξερεύνηση", "Εξοικονόμηση"]:
